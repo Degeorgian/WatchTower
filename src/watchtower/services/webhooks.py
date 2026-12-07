@@ -9,6 +9,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import httpx
+import structlog
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import selectinload
@@ -25,10 +26,13 @@ WEBHOOK_TIMEOUT = httpx.Timeout(connect=5.0, read=10.0, write=5.0, pool=5.0)
 MAX_RESPONSE_BODY_CHARS = 1000
 RETRYABLE_HTTP_STATUS_CODES = frozenset({408, 429})
 
+logger = structlog.get_logger(__name__)
+
 
 @dataclass(frozen=True, slots=True)
 class _ClaimedDelivery:
     delivery_id: uuid.UUID
+    watch_id: uuid.UUID
     event_id: uuid.UUID
     target_url: str
     webhook_secret: str
@@ -63,6 +67,7 @@ async def _claim_pending_deliveries(
             claimed.append(
                 _ClaimedDelivery(
                     delivery_id=delivery.id,
+                    watch_id=delivery.watch_id,
                     event_id=delivery.event_id,
                     target_url=target_url,
                     webhook_secret=secret,
@@ -195,8 +200,13 @@ async def process_pending_deliveries(
     }
 
     for claimed in claimed_deliveries:
-        outcome = await _deliver_one(session_factory, claimed)
-        if outcome in counts:
-            counts[outcome] += 1
+        with structlog.contextvars.bound_contextvars(
+            watch_id=str(claimed.watch_id),
+            delivery_id=str(claimed.delivery_id),
+        ):
+            outcome = await _deliver_one(session_factory, claimed)
+            logger.info("webhook.delivery_completed", outcome=outcome)
+            if outcome in counts:
+                counts[outcome] += 1
 
     return counts

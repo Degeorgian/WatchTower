@@ -22,6 +22,7 @@ class Base(DeclarativeBase):
 engine = create_async_engine(
     settings.database_url,
     pool_pre_ping=True,
+    pool_recycle=300,
 )
 
 async_session_factory = async_sessionmaker(

@@ -8,6 +8,7 @@ import structlog
 
 from watchtower.config import settings
 from watchtower.db import async_session_factory, engine
+from watchtower.logging import configure_logging
 from watchtower.services.scheduler import run_due_checks
 from watchtower.services.webhooks import process_pending_deliveries
 
@@ -54,6 +55,7 @@ async def run_worker_loop(stop_event: asyncio.Event | None = None) -> None:
 
 
 def main() -> None:
+    configure_logging()
     if sys.platform == "win32":
         asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
 

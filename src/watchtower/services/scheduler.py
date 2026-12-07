@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+import structlog
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -23,6 +24,8 @@ from watchtower.services.exceptions import (
 from watchtower.services.fetcher import FetchResult, fetch_page
 
 CLAIM_LOCK_MINUTES = 5
+
+logger = structlog.get_logger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
@@ -275,8 +278,10 @@ async def run_due_checks(
     }
 
     for claimed in claimed_watches:
-        outcome = await _execute_claimed_watch(session_factory, claimed)
-        if outcome in counts:
-            counts[outcome] += 1
+        with structlog.contextvars.bound_contextvars(watch_id=str(claimed.watch_id)):
+            outcome = await _execute_claimed_watch(session_factory, claimed)
+            logger.info("watch.check_completed", outcome=outcome)
+            if outcome in counts:
+                counts[outcome] += 1
 
     return counts

@@ -1,0 +1,15 @@
+name: Watchtower Scheduled Tick
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+jobs:
+  tick:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger Watchtower internal tick
+        run: |
+          curl -fsS -X POST "${{ secrets.WATCHTOWER_URL }}/internal/tick" \
+            -H "X-Cron-Secret: ${{ secrets.CRON_SECRET }}"
