@@ -1,0 +1,638 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Watchtower — Web Change Monitor</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="/static/app.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.14.9/dist/cdn.min.js"></script>
+  <style>
+    [x-cloak] { display: none !important; }
+  </style>
+</head>
+<body class="min-h-screen bg-slate-950 text-slate-100 antialiased selection:bg-sky-500/30 selection:text-sky-200">
+  <div x-data="watchtowerApp()" x-init="init()" x-cloak class="min-h-screen flex flex-col">
+
+    <!-- Top Navbar -->
+    <header class="sticky top-0 z-30 border-b border-slate-800/80 bg-slate-950/90 backdrop-blur">
+      <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
+        <div class="flex items-center gap-3">
+          <div class="h-8 w-8 rounded-lg bg-sky-500/15 border border-sky-500/40 flex items-center justify-center text-sky-400 font-bold text-sm">
+            WT
+          </div>
+          <div>
+            <h1 class="text-base font-semibold tracking-tight text-slate-100">Watchtower</h1>
+            <p class="text-xs text-slate-400">Change Detection &amp; Signed Webhooks</p>
+          </div>
+        </div>
+
+        <template x-if="user">
+          <div class="flex items-center gap-3">
+            <span class="hidden sm:inline-block text-xs text-slate-400 font-mono" x-text="user.email"></span>
+            <button
+              type="button"
+              @click="rotateApiKey()"
+              :disabled="apiKeyLoading"
+              class="px-3 py-1.5 text-xs font-medium rounded-md border border-slate-700 bg-slate-900 hover:bg-slate-800 text-slate-200 transition disabled:opacity-50"
+            >
+              <span x-text="apiKeyLoading ? 'Generating...' : 'Rotate API Key'"></span>
+            </button>
+            <button
+              type="button"
+              @click="logout()"
+              class="px-3 py-1.5 text-xs font-medium rounded-md border border-slate-800 bg-slate-900/60 hover:bg-rose-950/50 hover:border-rose-500/40 hover:text-rose-300 text-slate-300 transition"
+            >
+              Sign Out
+            </button>
+          </div>
+        </template>
+      </div>
+    </header>
+
+    <!-- Toast Banner -->
+    <div x-show="toastMessage" x-transition class="max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 mt-4">
+      <div
+        class="rounded-lg border px-4 py-2.5 text-sm flex items-center justify-between gap-4"
+        :class="{
+          'border-emerald-500/30 bg-emerald-950/40 text-emerald-200': toastType === 'success',
+          'border-rose-500/30 bg-rose-950/40 text-rose-200': toastType === 'error',
+          'border-sky-500/30 bg-sky-950/40 text-sky-200': toastType === 'info',
+        }"
+      >
+        <span x-text="toastMessage"></span>
+        <button type="button" @click="toastMessage = ''" class="text-xs opacity-70 hover:opacity-100">Dismiss</button>
+      </div>
+    </div>
+
+    <!-- One-time Rotated API Key Banner -->
+    <div x-show="rotatedApiKey" x-transition class="max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 mt-4">
+      <div class="rounded-lg border border-amber-500/40 bg-amber-950/30 p-4">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div class="space-y-1">
+            <p class="text-xs font-semibold uppercase tracking-wider text-amber-300">
+              API Key Generated (Shown Once)
+            </p>
+            <p class="text-xs text-slate-300">
+              Pass this token in the <code class="text-amber-200">X-API-Key</code> header. Store it safely now.
+            </p>
+            <div class="mt-2 font-mono text-xs bg-slate-950/90 border border-slate-800 rounded px-3 py-2 text-amber-200 break-all" x-text="rotatedApiKey"></div>
+          </div>
+          <div class="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              @click="copyText(rotatedApiKey, 'api_key')"
+              class="px-3 py-1.5 text-xs font-medium rounded-md bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-500/40 transition"
+              x-text="copiedTarget === 'api_key' ? 'Copied!' : 'Copy Key'"
+            ></button>
+            <button
+              type="button"
+              @click="rotatedApiKey = ''"
+              class="px-3 py-1.5 text-xs font-medium rounded-md border border-slate-700 text-slate-300 hover:bg-slate-800 transition"
+            >
+              Close
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Main Container -->
+    <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8">
+
+      <!-- Auth View (Logged Out) -->
+      <template x-if="!user">
+        <div class="max-w-md mx-auto mt-10">
+          <div class="rounded-xl border border-slate-800 bg-slate-900/70 p-6 shadow-xl">
+            <div class="flex rounded-lg bg-slate-950 p-1 border border-slate-800 mb-6">
+              <button
+                type="button"
+                @click="authMode = 'login'; authError = ''"
+                class="flex-1 py-2 text-sm font-medium rounded-md transition"
+                :class="authMode === 'login' ? 'bg-slate-800 text-slate-100 shadow' : 'text-slate-400 hover:text-slate-200'"
+              >
+                Sign In
+              </button>
+              <button
+                type="button"
+                @click="authMode = 'register'; authError = ''"
+                class="flex-1 py-2 text-sm font-medium rounded-md transition"
+                :class="authMode === 'register' ? 'bg-slate-800 text-slate-100 shadow' : 'text-slate-400 hover:text-slate-200'"
+              >
+                Register
+              </button>
+            </div>
+
+            <form @submit.prevent="submitAuth()" class="space-y-4">
+              <div>
+                <label class="block text-xs font-medium text-slate-300 mb-1.5">Email</label>
+                <input
+                  type="email"
+                  required
+                  x-model="authForm.email"
+                  placeholder="you@example.com"
+                  class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 placeholder-slate-500 focus:border-sky-500 focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label class="block text-xs font-medium text-slate-300 mb-1.5">Password</label>
+                <input
+                  type="password"
+                  required
+                  :minlength="authMode === 'register' ? 8 : 1"
+                  x-model="authForm.password"
+                  placeholder="Minimum 8 characters"
+                  class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 placeholder-slate-500 focus:border-sky-500 focus:outline-none"
+                />
+              </div>
+
+              <p x-show="authError" class="text-xs text-rose-400" x-text="authError"></p>
+
+              <button
+                type="submit"
+                :disabled="authLoading"
+                class="w-full py-2.5 rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold text-sm transition disabled:opacity-50"
+                x-text="authLoading ? 'Please wait...' : (authMode === 'register' ? 'Create Account' : 'Sign In')"
+              ></button>
+            </form>
+          </div>
+        </div>
+      </template>
+
+      <!-- Authenticated Dashboard -->
+      <template x-if="user">
+        <div class="space-y-6">
+
+          <!-- Create Watch Panel -->
+          <section class="rounded-xl border border-slate-800 bg-slate-900/60 overflow-hidden">
+            <div class="px-5 py-4 border-b border-slate-800/80 flex items-center justify-between">
+              <div>
+                <h2 class="text-sm font-semibold text-slate-100">Create Watch</h2>
+                <p class="text-xs text-slate-400">Monitor any public HTTP/HTTPS page and receive HMAC-signed change webhooks.</p>
+              </div>
+              <button
+                type="button"
+                @click="createOpen = !createOpen"
+                class="text-xs text-slate-400 hover:text-slate-200"
+                x-text="createOpen ? 'Hide Form' : 'New Watch'"
+              ></button>
+            </div>
+
+            <div x-show="createOpen" class="p-5 space-y-4">
+              <form @submit.prevent="createWatch()" class="grid grid-cols-1 md:grid-cols-12 gap-4">
+                <div class="md:col-span-5">
+                  <label class="block text-xs font-medium text-slate-300 mb-1">Target URL *</label>
+                  <input
+                    type="url"
+                    required
+                    x-model="createForm.url"
+                    placeholder="https://example.com/pricing"
+                    class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 placeholder-slate-500 focus:border-sky-500 focus:outline-none"
+                  />
+                </div>
+
+                <div class="md:col-span-3">
+                  <label class="block text-xs font-medium text-slate-300 mb-1">Name (optional)</label>
+                  <input
+                    type="text"
+                    x-model="createForm.name"
+                    placeholder="Pricing Page"
+                    class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 placeholder-slate-500 focus:border-sky-500 focus:outline-none"
+                  />
+                </div>
+
+                <div class="md:col-span-2">
+                  <label class="block text-xs font-medium text-slate-300 mb-1">CSS Selector</label>
+                  <input
+                    type="text"
+                    x-model="createForm.css_selector"
+                    placeholder=".price, main"
+                    class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm font-mono text-slate-100 placeholder-slate-500 focus:border-sky-500 focus:outline-none"
+                  />
+                </div>
+
+                <div class="md:col-span-2">
+                  <label class="block text-xs font-medium text-slate-300 mb-1">Interval (sec)</label>
+                  <input
+                    type="number"
+                    min="60"
+                    required
+                    x-model.number="createForm.check_interval_seconds"
+                    class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm font-mono text-slate-100 focus:border-sky-500 focus:outline-none"
+                  />
+                </div>
+
+                <div class="md:col-span-8">
+                  <div class="flex items-center justify-between mb-1">
+                    <label class="block text-xs font-medium text-slate-300">Webhook URL</label>
+                    <label class="inline-flex items-center gap-2 text-xs text-sky-300 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        x-model="createForm.use_demo_sink"
+                        class="rounded border-slate-700 bg-slate-950 text-sky-500 focus:ring-sky-500"
+                      />
+                      <span>Use Built-in Demo Sink</span>
+                    </label>
+                  </div>
+                  <input
+                    type="url"
+                    :disabled="createForm.use_demo_sink"
+                    x-model="createForm.webhook_url"
+                    :placeholder="createForm.use_demo_sink ? 'Auto-fills /demo/webhook-sink/{watch.id} after creation' : 'https://hooks.example.com/watchtower'"
+                    class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 placeholder-slate-500 focus:border-sky-500 focus:outline-none disabled:opacity-50"
+                  />
+                </div>
+
+                <div class="md:col-span-4 flex items-end">
+                  <button
+                    type="submit"
+                    :disabled="createLoading"
+                    class="w-full py-2 px-4 rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold text-sm transition disabled:opacity-50"
+                    x-text="createLoading ? 'Creating...' : 'Create Watch'"
+                  ></button>
+                </div>
+              </form>
+
+              <p x-show="createError" class="text-xs text-rose-400" x-text="createError"></p>
+
+              <!-- Newly Created Watch Secret Banner -->
+              <div x-show="lastCreatedWatch" class="rounded-lg border border-emerald-500/30 bg-emerald-950/25 p-3.5 text-xs space-y-2">
+                <div class="flex items-center justify-between gap-2">
+                  <span class="font-semibold text-emerald-300">
+                    Watch Ready — Signing Secret Generated
+                  </span>
+                  <button type="button" @click="lastCreatedWatch = null" class="text-slate-400 hover:text-slate-200">Dismiss</button>
+                </div>
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-2">
+                  <div>
+                    <span class="text-slate-400">Webhook URL:</span>
+                    <div class="font-mono text-slate-200 break-all mt-0.5" x-text="lastCreatedWatch?.webhook_url || 'None'"></div>
+                  </div>
+                  <div>
+                    <div class="flex items-center justify-between">
+                      <span class="text-slate-400">Webhook Secret (HMAC-SHA256):</span>
+                      <button
+                        type="button"
+                        @click="copyText(lastCreatedWatch?.webhook_secret, 'new_secret')"
+                        class="text-sky-400 hover:text-sky-300"
+                        x-text="copiedTarget === 'new_secret' ? 'Copied!' : 'Copy'"
+                      ></button>
+                    </div>
+                    <div class="font-mono text-emerald-200 break-all mt-0.5" x-text="lastCreatedWatch?.webhook_secret"></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- Watches List -->
+          <section class="rounded-xl border border-slate-800 bg-slate-900/60 overflow-hidden">
+            <div class="px-5 py-4 border-b border-slate-800/80 flex items-center justify-between">
+              <div class="flex items-center gap-2">
+                <h2 class="text-sm font-semibold text-slate-100">Watches</h2>
+                <span class="px-2 py-0.5 text-xs font-mono rounded-full bg-slate-800 text-slate-300" x-text="watches.length"></span>
+              </div>
+              <button
+                type="button"
+                @click="loadWatches()"
+                :disabled="watchesLoading"
+                class="px-3 py-1.5 text-xs font-medium rounded-md border border-slate-700 bg-slate-900 hover:bg-slate-800 text-slate-200 transition disabled:opacity-50"
+                x-text="watchesLoading ? 'Refreshing...' : 'Refresh'"
+              ></button>
+            </div>
+
+            <div x-show="watches.length === 0 && !watchesLoading" class="p-10 text-center text-sm text-slate-400">
+              No watches yet. Create your first watch above to start monitoring changes.
+            </div>
+
+            <div x-show="watches.length > 0" class="overflow-x-auto">
+              <table class="w-full text-left text-sm">
+                <thead class="text-xs uppercase tracking-wider text-slate-400 bg-slate-950/60 border-b border-slate-800">
+                  <tr>
+                    <th class="px-5 py-3">Watch / URL</th>
+                    <th class="px-4 py-3">Selector</th>
+                    <th class="px-4 py-3">Interval</th>
+                    <th class="px-4 py-3">Status</th>
+                    <th class="px-4 py-3">Next Check</th>
+                    <th class="px-5 py-3 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-slate-800/70">
+                  <template x-for="watch in watches" :key="watch.id">
+                    <tr
+                      class="hover:bg-slate-800/40 transition"
+                      :class="selectedWatch && selectedWatch.id === watch.id ? 'bg-sky-950/25' : ''"
+                    >
+                      <td class="px-5 py-3.5 max-w-xs">
+                        <div class="font-medium text-slate-100 truncate" x-text="watch.name"></div>
+                        <a
+                          :href="safeHref(watch.url)"
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          class="text-xs text-sky-400 hover:underline font-mono block truncate"
+                          x-text="watch.url"
+                        ></a>
+                      </td>
+                      <td class="px-4 py-3.5">
+                        <template x-if="watch.css_selector">
+                          <span class="inline-block px-2 py-0.5 text-xs font-mono rounded bg-slate-800 border border-slate-700 text-sky-300" x-text="watch.css_selector"></span>
+                        </template>
+                        <template x-if="!watch.css_selector">
+                          <span class="text-xs text-slate-500">full body</span>
+                        </template>
+                      </td>
+                      <td class="px-4 py-3.5 font-mono text-xs text-slate-300" x-text="watch.check_interval_seconds + 's'"></td>
+                      <td class="px-4 py-3.5">
+                        <span
+                          class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium border"
+                          :class="watch.is_active ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30' : 'bg-slate-800 text-slate-400 border-slate-700'"
+                          x-text="watch.is_active ? 'Active' : 'Paused'"
+                        ></span>
+                      </td>
+                      <td class="px-4 py-3.5 text-xs text-slate-400 font-mono" x-text="formatTime(watch.next_check_at)"></td>
+                      <td class="px-5 py-3.5">
+                        <div class="flex items-center justify-end gap-1.5 flex-wrap">
+                          <button
+                            type="button"
+                            @click="triggerWatch(watch)"
+                            class="px-2.5 py-1 text-xs font-medium rounded border border-sky-500/40 bg-sky-500/10 text-sky-300 hover:bg-sky-500/20 transition"
+                          >
+                            Check Now
+                          </button>
+                          <button
+                            type="button"
+                            @click="toggleWatchActive(watch)"
+                            class="px-2.5 py-1 text-xs font-medium rounded border border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800 transition"
+                            x-text="watch.is_active ? 'Pause' : 'Resume'"
+                          ></button>
+                          <button
+                            type="button"
+                            @click="inspectWatch(watch)"
+                            class="px-2.5 py-1 text-xs font-medium rounded border border-slate-700 bg-slate-800 text-slate-100 hover:bg-slate-700 transition"
+                          >
+                            Inspect
+                          </button>
+                          <button
+                            type="button"
+                            @click="deleteWatch(watch)"
+                            class="px-2.5 py-1 text-xs font-medium rounded border border-rose-500/30 bg-rose-950/30 text-rose-300 hover:bg-rose-900/50 transition"
+                          >
+                            Delete
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  </template>
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          <!-- Watch Inspector Panel -->
+          <section x-show="selectedWatch" x-transition class="rounded-xl border border-slate-800 bg-slate-900/75 overflow-hidden">
+            <div class="px-5 py-4 border-b border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div class="min-w-0">
+                <div class="flex items-center gap-2">
+                  <h2 class="text-base font-semibold text-slate-100 truncate" x-text="selectedWatch?.name"></h2>
+                  <span
+                    class="px-2 py-0.5 rounded-full text-xs border"
+                    :class="selectedWatch?.is_active ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30' : 'bg-slate-800 text-slate-400 border-slate-700'"
+                    x-text="selectedWatch?.is_active ? 'Active' : 'Paused'"
+                  ></span>
+                </div>
+                <p class="text-xs font-mono text-slate-400 truncate mt-0.5" x-text="selectedWatch?.url"></p>
+              </div>
+
+              <div class="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  @click="refreshInspector()"
+                  :disabled="inspectorLoading"
+                  class="px-3 py-1.5 text-xs font-medium rounded-md border border-slate-700 bg-slate-900 hover:bg-slate-800 text-slate-200 transition disabled:opacity-50"
+                  x-text="inspectorLoading ? 'Loading...' : 'Refresh Inspector'"
+                ></button>
+                <button
+                  type="button"
+                  @click="closeInspector()"
+                  class="px-3 py-1.5 text-xs font-medium rounded-md border border-slate-700 text-slate-400 hover:text-slate-200 hover:bg-slate-800 transition"
+                >
+                  Close
+                </button>
+              </div>
+            </div>
+
+            <!-- Webhook Secret & Demo Sink Bar -->
+            <div class="px-5 py-3 bg-slate-950/50 border-b border-slate-800/80 flex flex-col lg:flex-row lg:items-center justify-between gap-3 text-xs">
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="text-slate-400">Webhook Secret:</span>
+                <code
+                  class="px-2 py-0.5 rounded bg-slate-900 border border-slate-800 text-slate-200 font-mono"
+                  x-text="showSecret ? (selectedWatch?.webhook_secret || 'None') : '••••••••••••••••••••••••••••••••'"
+                ></code>
+                <button type="button" @click="showSecret = !showSecret" class="text-sky-400 hover:text-sky-300" x-text="showSecret ? 'Hide' : 'Reveal'"></button>
+                <button
+                  type="button"
+                  @click="copyText(selectedWatch?.webhook_secret, 'inspector_secret')"
+                  class="text-sky-400 hover:text-sky-300"
+                  x-text="copiedTarget === 'inspector_secret' ? 'Copied!' : 'Copy'"
+                ></button>
+              </div>
+              <div class="flex items-center gap-2">
+                <span class="text-slate-400 truncate max-w-md font-mono" x-text="selectedWatch?.webhook_url || 'No webhook configured'"></span>
+                <button
+                  type="button"
+                  x-show="selectedWatch && !usesDemoSink(selectedWatch)"
+                  @click="setWatchToDemoSink(selectedWatch)"
+                  class="px-2.5 py-1 rounded border border-sky-500/40 bg-sky-500/10 text-sky-300 hover:bg-sky-500/20 shrink-0 transition"
+                >
+                  Use Built-in Demo Sink
+                </button>
+              </div>
+            </div>
+
+            <!-- Inspector Tabs -->
+            <div class="px-5 pt-3 border-b border-slate-800 flex items-center gap-6 text-sm">
+              <button
+                type="button"
+                @click="inspectorTab = 'snapshots'"
+                class="pb-3 border-b-2 font-medium transition"
+                :class="inspectorTab === 'snapshots' ? 'border-sky-400 text-sky-300' : 'border-transparent text-slate-400 hover:text-slate-200'"
+              >
+                Snapshots &amp; Diffs (<span x-text="snapshots.length"></span>)
+              </button>
+              <button
+                type="button"
+                @click="inspectorTab = 'runs'"
+                class="pb-3 border-b-2 font-medium transition"
+                :class="inspectorTab === 'runs' ? 'border-sky-400 text-sky-300' : 'border-transparent text-slate-400 hover:text-slate-200'"
+              >
+                Check Runs (<span x-text="runs.length"></span>)
+              </button>
+              <button
+                type="button"
+                @click="inspectorTab = 'deliveries'"
+                class="pb-3 border-b-2 font-medium transition"
+                :class="inspectorTab === 'deliveries' ? 'border-sky-400 text-sky-300' : 'border-transparent text-slate-400 hover:text-slate-200'"
+              >
+                Webhook Deliveries &amp; Demo Sink (<span x-text="deliveries.length"></span>)
+              </button>
+            </div>
+
+            <!-- Tab 1: Snapshots & Diffs -->
+            <div x-show="inspectorTab === 'snapshots'" class="p-5 space-y-4">
+              <div x-show="snapshots.length === 0" class="text-sm text-slate-400 py-6 text-center">
+                No snapshots captured yet. Click "Check Now" and run the worker or /internal/tick.
+              </div>
+
+              <template x-for="snap in snapshots" :key="snap.id">
+                <div class="rounded-lg border border-slate-800 bg-slate-950/70 overflow-hidden">
+                  <div class="px-4 py-2.5 border-b border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <div class="flex items-center gap-3">
+                      <span class="font-mono text-slate-300" x-text="formatTime(snap.created_at)"></span>
+                      <span class="px-2 py-0.5 rounded bg-slate-800 font-mono text-sky-300" x-text="'sha256:' + shortHash(snap.content_hash)"></span>
+                      <span x-show="snap.http_status" class="font-mono text-slate-400" x-text="'HTTP ' + snap.http_status"></span>
+                    </div>
+                    <span class="text-slate-500" x-text="snap.diff_from_previous ? 'Changed snapshot' : 'Baseline snapshot'"></span>
+                  </div>
+
+                  <template x-if="snap.diff_from_previous">
+                    <div class="font-mono text-xs overflow-x-auto py-2">
+                      <template x-for="(line, idx) in splitDiffLines(snap.diff_from_previous)" :key="idx">
+                        <div class="px-4 py-0.5 whitespace-pre-wrap break-all" :class="diffLineClass(line)" x-text="line"></div>
+                      </template>
+                    </div>
+                  </template>
+
+                  <template x-if="!snap.diff_from_previous">
+                    <div class="p-4">
+                      <p class="text-xs text-slate-500 mb-1.5">Normalized baseline content:</p>
+                      <pre class="font-mono text-xs text-slate-300 whitespace-pre-wrap break-words max-h-48 overflow-y-auto" x-text="snap.normalized_content"></pre>
+                    </div>
+                  </template>
+                </div>
+              </template>
+            </div>
+
+            <!-- Tab 2: Check Runs -->
+            <div x-show="inspectorTab === 'runs'" class="overflow-x-auto">
+              <div x-show="runs.length === 0" class="text-sm text-slate-400 py-8 text-center">
+                No check runs recorded yet.
+              </div>
+              <table x-show="runs.length > 0" class="w-full text-left text-xs">
+                <thead class="uppercase tracking-wider text-slate-400 bg-slate-950/60 border-b border-slate-800">
+                  <tr>
+                    <th class="px-5 py-3">Status</th>
+                    <th class="px-4 py-3">HTTP</th>
+                    <th class="px-4 py-3">Duration</th>
+                    <th class="px-4 py-3">Error</th>
+                    <th class="px-5 py-3">Checked At</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-slate-800/70">
+                  <template x-for="run in runs" :key="run.id">
+                    <tr class="hover:bg-slate-800/30">
+                      <td class="px-5 py-3">
+                        <span class="inline-block px-2 py-0.5 rounded-full border font-medium" :class="statusBadgeClass(run.status)" x-text="run.status"></span>
+                      </td>
+                      <td class="px-4 py-3 font-mono text-slate-300" x-text="run.http_status ?? '—'"></td>
+                      <td class="px-4 py-3 font-mono text-slate-300" x-text="run.duration_ms !== null ? run.duration_ms + ' ms' : '—'"></td>
+                      <td class="px-4 py-3 text-rose-300 font-mono max-w-md break-words" x-text="run.error_message || '—'"></td>
+                      <td class="px-5 py-3 font-mono text-slate-400" x-text="formatTime(run.started_at)"></td>
+                    </tr>
+                  </template>
+                </tbody>
+              </table>
+            </div>
+
+            <!-- Tab 3: Webhook Deliveries & Demo Sink -->
+            <div x-show="inspectorTab === 'deliveries'" class="p-5 space-y-6">
+              <div>
+                <h3 class="text-xs font-semibold uppercase tracking-wider text-slate-400 mb-3">Delivery Attempts</h3>
+                <div x-show="deliveries.length === 0" class="text-sm text-slate-400 py-4 text-center border border-slate-800 rounded-lg">
+                  No webhook deliveries queued yet. Deliveries are created when a subsequent check detects a content change.
+                </div>
+                <div x-show="deliveries.length > 0" class="overflow-x-auto rounded-lg border border-slate-800">
+                  <table class="w-full text-left text-xs">
+                    <thead class="uppercase tracking-wider text-slate-400 bg-slate-950/60 border-b border-slate-800">
+                      <tr>
+                        <th class="px-4 py-2.5">Status</th>
+                        <th class="px-4 py-2.5">Attempts</th>
+                        <th class="px-4 py-2.5">HTTP</th>
+                        <th class="px-4 py-2.5">Latency</th>
+                        <th class="px-4 py-2.5">Next Attempt</th>
+                        <th class="px-4 py-2.5">Error</th>
+                        <th class="px-4 py-2.5 text-right">Action</th>
+                      </tr>
+                    </thead>
+                    <tbody class="divide-y divide-slate-800/70">
+                      <template x-for="delivery in deliveries" :key="delivery.id">
+                        <tr class="hover:bg-slate-800/30">
+                          <td class="px-4 py-3">
+                            <span class="inline-block px-2 py-0.5 rounded-full border font-medium" :class="statusBadgeClass(delivery.status)" x-text="delivery.status"></span>
+                          </td>
+                          <td class="px-4 py-3 font-mono text-slate-300" x-text="delivery.attempt_count + ' / ' + delivery.max_attempts"></td>
+                          <td class="px-4 py-3 font-mono text-slate-300" x-text="delivery.last_http_status ?? '—'"></td>
+                          <td class="px-4 py-3 font-mono text-slate-300" x-text="delivery.latency_ms !== null ? delivery.latency_ms + ' ms' : '—'"></td>
+                          <td class="px-4 py-3 font-mono text-slate-400" x-text="formatTime(delivery.next_attempt_at)"></td>
+                          <td class="px-4 py-3 font-mono text-rose-300 max-w-xs break-words" x-text="delivery.last_error || '—'"></td>
+                          <td class="px-4 py-3 text-right">
+                            <button
+                              type="button"
+                              @click="replayDelivery(delivery)"
+                              class="px-2.5 py-1 rounded border border-sky-500/40 bg-sky-500/10 text-sky-300 hover:bg-sky-500/20 font-medium transition"
+                            >
+                              Replay
+                            </button>
+                          </td>
+                        </tr>
+                      </template>
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              <!-- Live Demo Webhook Sink Panel -->
+              <div x-show="selectedWatch && usesDemoSink(selectedWatch)" class="space-y-3">
+                <div class="flex items-center justify-between">
+                  <div>
+                    <h3 class="text-xs font-semibold uppercase tracking-wider text-sky-300">
+                      Live Built-in Demo Sink Receipts
+                    </h3>
+                    <p class="text-xs text-slate-400">
+                      HMAC-verified payloads received at <code class="font-mono text-slate-300" x-text="'/demo/webhook-sink/' + selectedWatch?.id"></code>
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    @click="loadSinkReceipts(selectedWatch.id)"
+                    :disabled="sinkLoading"
+                    class="px-3 py-1.5 text-xs rounded-md border border-slate-700 bg-slate-900 hover:bg-slate-800 text-slate-200 transition disabled:opacity-50"
+                    x-text="sinkLoading ? 'Loading...' : 'Refresh Sink'"
+                  ></button>
+                </div>
+
+                <div x-show="sinkReceipts.length === 0" class="text-xs text-slate-400 py-5 text-center border border-dashed border-slate-800 rounded-lg">
+                  No verified receipts received in the demo sink yet.
+                </div>
+
+                <template x-for="(receipt, idx) in sinkReceipts" :key="idx">
+                  <div class="rounded-lg border border-slate-800 bg-slate-950/70 p-3.5 space-y-2 text-xs">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                      <span class="font-mono text-emerald-300" x-text="'Event: ' + (receipt.event_id || '—')"></span>
+                      <span class="font-mono text-slate-400" x-text="formatTime(receipt.received_at)"></span>
+                    </div>
+                    <div class="font-mono text-[11px] text-slate-500 break-all" x-text="'Signature: ' + receipt.signature"></div>
+                    <pre class="font-mono text-xs text-slate-200 bg-slate-900/90 border border-slate-800 rounded p-3 overflow-x-auto whitespace-pre-wrap break-words" x-text="formatJson(receipt.payload)"></pre>
+                  </div>
+                </template>
+              </div>
+            </div>
+          </section>
+
+        </div>
+      </template>
+    </main>
+  </div>
+</body>
+</html>
