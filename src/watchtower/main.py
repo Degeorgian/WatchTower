@@ -1,0 +1,40 @@
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from typing import Annotated
+
+from fastapi import Depends, FastAPI, HTTPException, status
+from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from watchtower.api.auth import router as auth_router
+from watchtower.api.watches import router as watches_router
+from watchtower.db import engine, get_db
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+    yield
+    await engine.dispose()
+
+
+app = FastAPI(
+    title="Watchtower",
+    version="0.1.0",
+    lifespan=lifespan,
+)
+
+app.include_router(auth_router)
+app.include_router(watches_router)
+
+
+@app.get("/health")
+async def health(db: Annotated[AsyncSession, Depends(get_db)]) -> dict[str, str]:
+    try:
+        await db.execute(text("SELECT 1"))
+    except SQLAlchemyError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Database connection failed",
+        ) from exc
+    return {"status": "ok", "database": "connected"}
