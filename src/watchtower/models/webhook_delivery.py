@@ -26,6 +26,14 @@ class WebhookDelivery(Base):
     )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    event_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid,
+        default=uuid.uuid4,
+        server_default=text("gen_random_uuid()"),
+        unique=True,
+        index=True,
+        nullable=False,
+    )
     watch_id: Mapped[uuid.UUID] = mapped_column(
         Uuid,
         ForeignKey("watches.id", ondelete="CASCADE"),
@@ -63,6 +71,8 @@ class WebhookDelivery(Base):
         nullable=True,
     )
     last_http_status: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    response_body: Mapped[str | None] = mapped_column(Text, nullable=True)
+    latency_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
     last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
     delivered_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True),

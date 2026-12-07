@@ -56,6 +56,13 @@ class Watch(Base):
         server_default=func.now(),
         nullable=False,
     )
+    locked_until: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+    last_content_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    last_etag: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    last_modified: Mapped[str | None] = mapped_column(String(255), nullable=True)
     last_checked_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True),
         nullable=True,

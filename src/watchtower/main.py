@@ -8,6 +8,9 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from watchtower.api.auth import router as auth_router
+from watchtower.api.internal import router as internal_router
+from watchtower.api.sink import router as sink_router
+from watchtower.api.watches import deliveries_router
 from watchtower.api.watches import router as watches_router
 from watchtower.db import engine, get_db
 
@@ -26,6 +29,9 @@ app = FastAPI(
 
 app.include_router(auth_router)
 app.include_router(watches_router)
+app.include_router(deliveries_router)
+app.include_router(internal_router)
+app.include_router(sink_router)
 
 
 @app.get("/health")

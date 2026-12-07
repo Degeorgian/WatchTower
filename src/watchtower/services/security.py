@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import secrets
+import time
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -89,3 +90,46 @@ def verify_api_key(raw_key: str, expected_hash: str) -> bool:
 
 def generate_webhook_secret() -> str:
     return secrets.token_hex(32)
+
+
+def sign_webhook_payload(secret: str, timestamp: int, raw_body: bytes) -> str:
+    signed_payload = f"{timestamp}.".encode() + raw_body
+    digest = hmac.new(
+        secret.encode("utf-8"),
+        signed_payload,
+        hashlib.sha256,
+    ).hexdigest()
+    return f"t={timestamp},v1={digest}"
+
+
+def verify_webhook_signature(
+    secret: str,
+    signature_header: str,
+    raw_body: bytes,
+    tolerance_seconds: int = 300,
+) -> bool:
+    if not secret or not signature_header:
+        return False
+
+    parts: dict[str, str] = {}
+    for item in signature_header.split(","):
+        key, sep, value = item.strip().partition("=")
+        if sep and key and value:
+            parts[key.strip()] = value.strip()
+
+    raw_timestamp = parts.get("t")
+    provided_v1 = parts.get("v1")
+    if raw_timestamp is None or provided_v1 is None:
+        return False
+
+    try:
+        timestamp = int(raw_timestamp)
+    except ValueError:
+        return False
+
+    if abs(int(time.time()) - timestamp) > tolerance_seconds:
+        return False
+
+    expected_header = sign_webhook_payload(secret, timestamp, raw_body)
+    expected_v1 = expected_header.split(",v1=", 1)[1]
+    return hmac.compare_digest(provided_v1, expected_v1)
